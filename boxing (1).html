@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>VR Target Boxing</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+#setup{position:fixed;inset:0;z-index:9;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:24px;background:#12141c;overflow:auto}
+h1{margin:0;font-size:22px}p{margin:0;color:#9aa;font-size:14px;line-height:1.45}
+button{font:inherit;padding:14px;border-radius:10px;border:0;background:#e5333b;color:#fff;font-weight:700}
+#msg{color:#f99;font-size:13px;min-height:1em}
+#vr{position:fixed;inset:0;display:none}
+canvas{position:absolute;top:0;width:50%;height:100%}#A{left:0}#B{left:50%}
+#v{position:fixed;width:2px;height:2px;opacity:0;pointer-events:none}
+</style></head><body>
+<div id="setup">
+  <h1>🥊 VR Target Boxing</h1>
+  <p>Put the phone in the headset in landscape, camera facing out. Stand a little back so the camera sees both hands.</p>
+  <p>Glowing targets pop up around you. Punch them fast before the ring shrinks. Now and then a red ball flies at your face: tilt your head to either side to dodge it. The headset button or a tap starts the game.</p>
+  <button id="go">Enter VR</button><div id="msg"></div>
+</div>
+<div id="vr"><canvas id="A"></canvas><canvas id="B"></canvas></div>
+<video id="v" autoplay muted playsinline></video>
+<script>
+const $=s=>document.querySelector(s),V=$('#v'),q=.7;
+let stream,hl,ew=400,eh=400,A,B,cx,bx,hs='',T=0,hasG=false;
+let st='ready',me=100,score=0,best=0,combo=0,comboT=0,msg='',msgT=0,hurt=0,level=1;
+let hp=[null,null],lastD=0,tg=[],bl=null,sp=.5,bt=3,beta=0,base=0,tapD=0;
+try{best=+localStorage.getItem('box.best')||0}catch{}
+let snd;
+const beep=(f,d)=>{try{snd=snd||new AudioContext();const o=snd.createOscillator(),g=snd.createGain();o.frequency.value=f;g.gain.value=.15;o.connect(g);g.connect(snd.destination);o.start();o.stop(snd.currentTime+d)}catch{}};
+const say=(t,s=.8)=>{msg=t;msgT=s};
+const thr=()=>.9*eh/400,wrap=d=>((d+540)%360)-180;
+const dodging=()=>Math.abs(wrap(beta-base))>12||tapD>0;
+function size(){ew=innerWidth/2;eh=innerHeight;A.width=B.width=ew*q|0;A.height=B.height=eh*q|0;cx=A.getContext('2d');cx.setTransform(q,0,0,q,0,0);bx=B.getContext('2d')}
+function start(){me=100;score=0;combo=0;tg=[];bl=null;sp=.5;bt=3;base=beta;st='fight';say('GO!',1)}
+function hit(h){
+  for(let i=0;i<tg.length;i++){const t=tg[i];
+    if(Math.hypot(h.x-t.x,h.y-t.y)<t.r*1.35){
+      tg.splice(i,1);combo++;comboT=1.5;score+=10+Math.min(combo,8)*2;
+      beep(350+combo*40,.08);navigator.vibrate&&navigator.vibrate(25);return}}
+}
+function update(dt){
+  level=1+Math.floor(score/120);
+  sp-=dt;
+  if(sp<=0&&tg.length<3){const life=Math.max(1.3,2.6-.12*level);
+    tg.push({x:ew*(.2+Math.random()*.6),y:eh*(.28+Math.random()*.42),r:eh*.1,life,max:life});
+    sp=Math.max(.45,1-.07*level)}
+  tg.forEach(t=>t.life-=dt);
+  if(tg.some(t=>t.life<=0))combo=0;
+  tg=tg.filter(t=>t.life>0);
+  bt-=dt;
+  if(!bl&&bt<=0){bl={t:0,dod:false};bt=(2.5+Math.random()*2)/(1+.08*level)}
+  if(bl){
+    bl.t+=dt/Math.max(1,1.7-.08*level);
+    if(bl.t>.6&&dodging()){bl.dod=true;bl.s=Math.sign(wrap(beta-base))||1}
+    if(bl.t>=1){
+      if(bl.dod){score+=5;say('DODGED!',.6);beep(500,.1)}
+      else{me-=10;hurt=.3;combo=0;beep(90,.25);navigator.vibrate&&navigator.vibrate(80)}
+      bl=null}}
+  if(me<=0){st='over';best=Math.max(best,score);try{localStorage.setItem('box.best',best)}catch{}say('GAME OVER',99)}
+}
+function detect(now,dt){
+  let r;try{r=hl.detectForVideo(V,now)}catch{return}
+  const L=(r.landmarks||[]).slice(0,2),vw=V.videoWidth||16,vh=V.videoHeight||9,s=Math.max(ew/vw,eh/vh),n=L.length;
+  L.forEach((l,i)=>{
+    const p=l[9],x=p.x*vw*s-(vw*s-ew)/2,y=p.y*vh*s-(vh*s-eh)/2;let h=hp[i];
+    if(!h)h=hp[i]={x,y,rx:x,ry:y,sp:0,cd:0};
+    h.sp=Math.hypot(x-h.rx,y-h.ry)/Math.max(dt,16);h.rx=x;h.ry=y;h.x+=(x-h.x)*.6;h.y+=(y-h.y)*.6;
+    if(st==='fight'&&h.sp>thr()&&h.cd<=0){h.cd=.3;hit(h)}});
+  for(let i=n;i<2;i++)hp[i]=null;
+}
+function draw(){
+  const c=cx,vw=V.videoWidth||16,vh=V.videoHeight||9,s=Math.max(ew/vw,eh/vh);
+  c.drawImage(V,(ew-vw*s)/2,(eh-vh*s)/2,vw*s,vh*s);
+  c.textAlign='center';
+  tg.forEach(t=>{
+    const k=t.life/t.max;c.save();c.shadowColor='#0ff';c.shadowBlur=25;
+    c.fillStyle='rgba(0,255,255,.4)';c.beginPath();c.arc(t.x,t.y,t.r,0,7);c.fill();
+    c.strokeStyle=k<.35?'#ff4':'#0ff';c.lineWidth=eh*.012;
+    c.beginPath();c.arc(t.x,t.y,t.r*(1+k*1.2),0,7);c.stroke();c.restore()});
+  if(bl){
+    const sh=bl.dod?(bl.t-.6)*ew*.9*bl.s:0,x=ew/2+sh,y=eh*(.55-.12*bl.t),r=eh*(.03+bl.t*.3);
+    c.save();c.shadowColor='#f00';c.shadowBlur=30;c.fillStyle='#e01010';c.beginPath();c.arc(x,y,r,0,7);c.fill();c.restore();
+    if(!bl.dod&&bl.t>.25){c.fillStyle='#fff';c.font=`bold ${eh*.08}px system-ui`;c.fillText('TILT YOUR HEAD!',ew/2,eh*.2)}}
+  c.font=`${eh*.16}px serif`;
+  hp.forEach(h=>h&&c.fillText('🥊',h.x,h.y+eh*.05));
+  c.fillStyle='rgba(0,0,0,.55)';c.fillRect(ew*.2,eh*.9,ew*.6,eh*.035);
+  c.fillStyle='#3ddc84';c.fillRect(ew*.2,eh*.9,ew*.6*Math.max(0,me)/100,eh*.035);
+  c.fillStyle='#fff';c.font=`bold ${eh*.05}px system-ui`;
+  c.fillText('SCORE '+score+(combo>1?'   x'+combo:''),ew/2,eh*.1);
+  if(hurt>0){c.fillStyle=`rgba(255,0,0,${hurt})`;c.fillRect(0,0,ew,eh)}
+  if(st!=='fight'){c.fillStyle='rgba(0,0,0,.5)';c.fillRect(0,0,ew,eh);c.fillStyle='#fff';
+    c.font=`bold ${eh*.1}px system-ui`;c.fillText(st==='ready'?'RAISE YOUR FISTS':msg,ew/2,eh*.42);
+    c.font=`${eh*.05}px system-ui`;
+    if(st==='over')c.fillText('Score '+score+'   Best '+best,ew/2,eh*.52);
+    c.fillText(st==='ready'?'Tap or headset button to start':'Tap to play again',ew/2,eh*.6);
+    c.font=`${eh*.035}px system-ui`;c.fillText(hs,ew/2,eh*.7)}
+  else if(msgT>0){c.fillStyle='#ffd23f';c.font=`bold ${eh*.12}px system-ui`;c.fillText(msg,ew/2,eh*.45)}
+  bx.drawImage(A,0,0);
+}
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.05,(now-last)/1000);last=now;T+=dt;
+  hp.forEach(h=>h&&(h.cd-=dt));
+  if(st==='fight')update(dt);
+  hurt-=dt;msgT-=dt;tapD-=dt;comboT-=dt;if(comboT<=0)combo=0;
+  if(hl&&now-lastD>55&&V.readyState>1){const d=now-lastD;lastD=now;detect(now,d)}
+  draw();requestAnimationFrame(loop);
+}
+addEventListener('deviceorientation',e=>{if(e.beta==null)return;hasG=true;beta+=wrap(e.beta-beta)*.5});
+async function loadHands(){
+  hs='✋ loading hand tracking…';
+  try{
+    const u='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const m=await import(u+'/vision_bundle.mjs'),f=await m.FilesetResolver.forVisionTasks(u+'/wasm');
+    hl=await m.HandLandmarker.createFromOptions(f,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:2});
+    hs='✋ hands ready';
+  }catch(e){hs='✋ hands off: tap to punch'}
+}
+$('#vr').addEventListener('pointerdown',()=>{
+  if(st!=='fight')start();
+  else if(!hasG)tapD=.5;
+  else if(!hl&&tg[0])hit(tg[0]);
+});
+addEventListener('resize',()=>A&&size());
+$('#go').onclick=async()=>{
+  const msg=t=>$('#msg').textContent=t;msg('');
+  try{
+    if(!navigator.mediaDevices)throw Error('camera needs a secure (https) page');
+    if(typeof DeviceOrientationEvent!=='undefined'&&DeviceOrientationEvent.requestPermission)await DeviceOrientationEvent.requestPermission();
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480}},audio:false});
+  }catch(e){msg('Could not start: '+e.message);return}
+  V.srcObject=stream;try{await V.play()}catch{}
+  $('#setup').style.display='none';$('#vr').style.display='block';
+  A=$('#A');B=$('#B');size();
+  try{await document.documentElement.requestFullscreen()}catch{}
+  try{await screen.orientation.lock('landscape')}catch{}
+  try{await navigator.wakeLock.request('screen')}catch{}
+  loadHands();requestAnimationFrame(loop);
+};
+</script></body></html>
